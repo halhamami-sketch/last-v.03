@@ -176,27 +176,45 @@ function store(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function load(k){try{return localStorage.getItem(k)}catch(e){return null}}
 
 /* ---------- قراءة CSV ---------- */
+function detectDelimiter(t){
+  var line=(t.split(/\r?\n/).filter(function(x){return x.trim();})[0]||""), choices=[",",";","\t"], best=",", score=-1;
+  choices.forEach(function(d){
+    var q=false,n=0;
+    for(var i=0;i<line.length;i++){
+      if(line[i]==='"'){ if(q&&line[i+1]==='"'){i++;continue;} q=!q; }
+      else if(line[i]===d&&!q) n++;
+    }
+    if(n>score){score=n;best=d;}
+  });
+  return best;
+}
 function parseCSV(t){
-  var out=[],row=[],f="",q=false,i=0,c;
+  var delimiter=detectDelimiter(t), out=[],row=[],f="",q=false,i=0,c;
   for(;i<t.length;i++){
     c=t[i];
-    if(q){ if(c==='"'){ if(t[i+1]==='"'){f+='"';i++} else q=false } else f+=c }
+    if(q){ if(c==='"'){ if(t[i+1]==='"'){f+='"';i++;} else q=false; } else f+=c; }
     else if(c==='"') q=true;
-    else if(c===","){row.push(f);f=""}
-    else if(c==="\n"){row.push(f);out.push(row);row=[];f=""}
-    else if(c!=="\r") f+=c;
+    else if(c===delimiter){row.push(f);f="";}
+    else if(c==='\n'){row.push(f);out.push(row);row=[];f="";}
+    else if(c!=='\r') f+=c;
   }
-  if(f!==""||row.length){row.push(f);out.push(row)}
+  if(f!==""||row.length){row.push(f);out.push(row);}
   return out;
 }
 function decode(buf){
-  try{return new TextDecoder("utf-8",{fatal:true}).decode(buf)}
-  catch(e){return new TextDecoder("windows-1256").decode(buf)}
+  var bytes=buf instanceof Uint8Array?buf:new Uint8Array(buf);
+  if(bytes.length>=3&&bytes[0]===0xEF&&bytes[1]===0xBB&&bytes[2]===0xBF) bytes=bytes.subarray(3);
+  try{return new TextDecoder("utf-8",{fatal:true}).decode(bytes);}
+  catch(e){
+    try{return new TextDecoder("windows-1256").decode(bytes);}
+    catch(e2){throw new Error("تعذر قراءة ترميز الملف. احفظ CSV بترميز UTF-8 أو Windows-1256.");}
+  }
 }
+function normHeader(h){return String(h==null?"":h).replace(/^\uFEFF/,"").trim().toUpperCase().replace(/[\s-]+/g,"_");}
 function ingest(text,name){
   text=text.replace(/^\uFEFF/,"");
   var t=parseCSV(text); if(t.length<2) throw new Error("الملف فارغ");
-  var head=t[0].map(function(h){return h.trim().toUpperCase()});
+  var head=t[0].map(normHeader);
   var ci=function(n){return head.indexOf(n)};
   var iB=ci("BARCODE"), iF=ci("FULL_PRICE");
   if(iB<0||iF<0) throw new Error("لم أجد العمودين BARCODE و FULL_PRICE في الملف");
@@ -209,6 +227,7 @@ function ingest(text,name){
     if(o.full==null) continue;
     rows.push(o); idx[norm(o.bc)]=o;
   }
+  if(!rows.length) throw new Error("تم فتح الملف لكن لم أجد أصنافاً بأسعار صحيحة. تأكد من BARCODE و FULL_PRICE.");
   queue=[]; draw();
   $("status").innerHTML="الملف: <b>"+esc(name)+"</b> — "+rows.length+" صنف";
   $("q").disabled=false; $("q").focus();
@@ -558,8 +577,8 @@ window.nativeFile=function(name,b64){
   try{
     var bin=atob(b64), buf=new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
-    var text=decode(buf.buffer); ingest(text,name); store("lp_csv",text); store("lp_name",name);
-  }catch(err){ $("status").textContent="خطأ: "+err.message; }
+    var text=decode(buf); ingest(text,name); store("lp_csv",text); store("lp_name",name);
+  }catch(err){ $("status").textContent="تعذر تحميل الملف: "+(err&&err.message?err.message:String(err)); }
 };
 var lblBtn=document.querySelector("header label.btn");
 if(lblBtn) lblBtn.addEventListener("click",function(e){ if(window.AndroidBT){ e.preventDefault(); AndroidBT.pickFile(); } });
